@@ -20,6 +20,15 @@
 
   <p id="status-notice" class="status-notice" role="status" aria-live="polite"></p>
 
+  <section class="card" id="wall-entry">
+    <h2>1. 活动封面展墙</h2>
+    <p class="hint">设置 2～6 个固定展位，为每位主角选定一张已发布封面并勾选可去展位；展墙按同一时点的候选与授权安排尽可能多的展位，同一主角至多出现一次。</p>
+    <p>
+      <a class="button-link" href="{{ url_for('wall_manage', manage_key=photo.manage_key) }}">打开展墙编排页</a>
+      <a class="button-link ghost-link" href="{{ url_for('wall_display', manage_key=photo.manage_key) }}" target="_blank" rel="noopener">打开展墙（现场视图）↗</a>
+    </p>
+  </section>
+
 
   <section class="card">
     <h2>2. 在图上框出人物</h2>

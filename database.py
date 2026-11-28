@@ -62,6 +62,39 @@ CREATE TABLE IF NOT EXISTS links (
     height          INTEGER NOT NULL,
     created_at      TEXT NOT NULL
 );
+
+-- One wall configuration per group photo: the ordered list of fixed booths.
+CREATE TABLE IF NOT EXISTS wall_configs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    photo_id      INTEGER NOT NULL UNIQUE REFERENCES photos(id) ON DELETE CASCADE,
+    booth_count   INTEGER NOT NULL CHECK (booth_count BETWEEN 2 AND 6),
+    wall_revision INTEGER NOT NULL DEFAULT 1,
+    updated_at    TEXT NOT NULL
+);
+
+-- Which published covers exist for a photo, and which booths each may use.
+-- A row only exists once an editor explicitly adds the cover to the wall.
+CREATE TABLE IF NOT EXISTS wall_covers (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    photo_id    INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    link_id     INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+    booth_mask  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    UNIQUE (photo_id, link_id)
+);
+
+CREATE INDEX IF NOT EXISTS wall_covers_photo ON wall_covers(photo_id);
+
+-- The last arrangement the server resolved, so an unchanged wall keeps the
+-- same booth->cover placement across requests and process restarts.
+CREATE TABLE IF NOT EXISTS wall_arrangements (
+    photo_id      INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    generation    INTEGER NOT NULL DEFAULT 0,
+    seen_revision INTEGER NOT NULL DEFAULT 0,
+    assignments   TEXT NOT NULL DEFAULT '{}',
+    updated_at    TEXT NOT NULL
+);
 """
 
 

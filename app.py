@@ -28,6 +28,15 @@ from werkzeug.utils import secure_filename
 
 from cropping import Crop, Rect, find_best_crop
 from database import Database, utcnow
+from wall_service import (
+    MAX_BOOTHS,
+    MIN_BOOTHS,
+    get_config,
+    remove_wall_cover,
+    resolve_wall,
+    save_config,
+    upsert_wall_cover,
+)
 
 MAX_SIDE = 6000
 MAX_PEOPLE = 20
@@ -823,6 +832,114 @@ def create_app(config: dict | None = None) -> Flask:
                 410,
             )
         return render_template("shared.html", **payload)
+
+    def _wall_state(conn, photo):
+        def validator(link):
+            valid, reason = validate_crop_state(
+                conn,
+                conn.execute(
+                    "SELECT * FROM photos WHERE id = ?", (link["photo_id"],)
+                ).fetchone(),
+                link["selected_box_id"],
+                Crop(link["x"], link["y"], link["width"], link["height"]),
+            )
+            return valid, reason
+
+        def image_url(link_key):
+            return url_for("shared_image", link_key=link_key)
+
+        return resolve_wall(conn, photo["id"], validator, image_url)
+
+    @app.get("/photo/<manage_key>/wall")
+    def wall_manage(manage_key: str):
+        with db.connect() as conn:
+            photo = require_photo(conn, manage_key)
+            config = get_config(conn, photo["id"])
+            links = conn.execute(
+                "SELECT * FROM links WHERE photo_id = ? ORDER BY id",
+                (photo["id"],),
+            ).fetchall()
+            link_rows = [link_payload(conn, link) for link in links]
+            wall_state = _wall_state(conn, photo)
+        return render_template(
+            "wall_manage.html",
+            photo=photo,
+            config=config,
+            min_booths=MIN_BOOTHS,
+            max_booths=MAX_BOOTHS,
+            links=link_rows,
+            wall=wall_state,
+        )
+
+    @app.post("/api/photo/<manage_key>/wall/config")
+    def wall_save_config(manage_key: str):
+        body = request.get_json(silent=True) or {}
+        booth_count = body.get("booth_count")
+        if type(booth_count) is not int or not (
+            MIN_BOOTHS <= booth_count <= MAX_BOOTHS
+        ):
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": f"展位数必须是 {MIN_BOOTHS}～{MAX_BOOTHS} 之间的整数",
+                    }
+                ),
+                400,
+            )
+        with db.connect() as conn:
+            photo = require_photo(conn, manage_key)
+            state = save_config(conn, photo["id"], booth_count)
+        return jsonify({"ok": True, "config": state})
+
+    @app.post("/api/photo/<manage_key>/wall/covers")
+    def wall_save_cover(manage_key: str):
+        body = request.get_json(silent=True) or {}
+        link_id = body.get("link_id")
+        if type(link_id) is not int:
+            return jsonify({"ok": False, "error": "封面编号无效"}), 400
+        with db.connect() as conn:
+            photo = require_photo(conn, manage_key)
+            try:
+                upsert_wall_cover(conn, photo["id"], link_id, body.get("booths", []))
+            except ValueError as exc:
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            state = _wall_state(conn, photo)
+        return jsonify({"ok": True, "wall": state})
+
+    @app.post("/api/photo/<manage_key>/wall/covers/<int:link_id>/remove")
+    def wall_remove_cover(manage_key: str, link_id: int):
+        with db.connect() as conn:
+            photo = require_photo(conn, manage_key)
+            remove_wall_cover(conn, photo["id"], link_id)
+            state = _wall_state(conn, photo)
+        return jsonify({"ok": True, "wall": state})
+
+    @app.get("/api/photo/<manage_key>/wall/state")
+    def wall_state_api(manage_key: str):
+        with db.connect() as conn:
+            photo = require_photo(conn, manage_key)
+            state = _wall_state(conn, photo)
+        response = jsonify({"ok": True, "wall": state})
+        # The wall polls this endpoint; never let a shared cache freeze an
+        # arrangement that consent changes must be able to take down.
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
+    @app.get("/wall/<manage_key>")
+    def wall_display(manage_key: str):
+        with db.connect() as conn:
+            photo = require_photo(conn, manage_key)
+            state = _wall_state(conn, photo)
+        if not state["configured"]:
+            abort(404)
+        return render_template(
+            "wall.html",
+            photo=photo,
+            state_url=url_for("wall_state_api", manage_key=manage_key),
+            initial=state,
+            poll_ms=2000,
+        )
 
     @app.get("/healthz")
     def healthz():

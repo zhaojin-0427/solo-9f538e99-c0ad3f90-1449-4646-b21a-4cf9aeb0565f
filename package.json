@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "browser-check": "bash tests/run_browser.sh"
+    "browser-check": "bash tests/run_browser.sh",
+    "wall-browser-check": "bash tests/run_wall_browser.sh"
   },
   "devDependencies": {
     "playwright": "^1.49.0"

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>展墙编排 · {{ photo.orig_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main class="wrap wide">
+  <header class="page-head">
+    <h1>封面展墙编排</h1>
+    <p class="sub">
+      <a href="{{ url_for('manage', manage_key=photo.manage_key) }}">← 回到合照管理页</a>
+      ·
+      <a href="{{ url_for('wall_display', manage_key=photo.manage_key) }}" target="_blank" rel="noopener">现场展墙视图 ↗</a>
+    </p>
+  </header>
+
+  {% include "_flashes.html" %}
+
+  <p id="wall-notice" class="status-notice" role="status" aria-live="polite"></p>
+
+  <section class="card">
+    <h2>1. 固定展位数量</h2>
+    <div class="toolbar">
+      <label class="inline-label">
+        <span>展位个数（{{ min_booths }}～{{ max_booths }}）</span>
+        <input type="number" id="booth-count" min="{{ min_booths }}" max="{{ max_booths }}"
+               value="{{ config.booth_count if config else 3 }}">
+      </label>
+      <button type="button" id="save-config">保存展位设置</button>
+    </div>
+    <p class="hint">展墙始终按 1…N 的固定位置展示；条件没变时沿用上次排法，改动后已打开的展墙会自动换位。</p>
+  </section>
+
+  <section class="card">
+    <h2>2. 已发布封面与展位授权</h2>
+    {% if not links %}
+    <p class="hint">还没有已发布封面。请先回到管理页找裁框并发布，再回来勾选展位。</p>
+    {% else %}
+    <p class="hint">每张封面固定属于一位主角；勾选它可以去的展位（可多选）。同一主角至多上一个展位。</p>
+    <div id="cover-list" class="cover-list">
+      {% for item in links %}
+      <div class="cover-row" data-link-id="{{ item.link.id }}">
+        {% if item.valid %}
+        <img class="cover-thumb" src="{{ url_for('shared_image', link_key=item.link.link_key) }}"
+             alt="封面缩略图" loading="lazy">
+        {% else %}
+        <div class="cover-thumb cover-thumb-off" title="{{ item.reason }}">停供</div>
+        {% endif %}
+        <div class="cover-meta">
+          <div class="cover-title">
+            主角：{{ item.selected.name if item.selected else '（人物框已删除）' }}
+            {% if item.valid %}<span class="pill ok">正常供图</span>
+            {% else %}<span class="pill bad">停供 · {{ item.reason }}</span>{% endif %}
+          </div>
+          <div class="booth-checks" data-link-id="{{ item.link.id }}">
+            {% for n in range(1, (config.booth_count if config else 3) + 1) %}
+            <label class="booth-check">
+              <input type="checkbox" value="{{ n }}">
+              展位 {{ n }}
+            </label>
+            {% endfor %}
+          </div>
+          <div class="toolbar">
+            <button type="button" class="save-cover">保存该封面的展位授权</button>
+            <button type="button" class="remove-cover ghost">从展墙撤下</button>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>3. 当前排法预览</h2>
+    <div id="plan-preview" class="wall-grid" data-generation="{{ wall.generation }}">
+      {% for booth in wall.booths %}
+      <div class="wall-slot" data-booth="{{ booth.booth }}">
+        <div class="slot-label">展位 {{ booth.booth }}</div>
+        {% if booth.cover_id %}
+        <img src="{{ booth.image_url }}" alt="{{ booth.subject_name }} 的封面">
+        <div class="slot-name">{{ booth.subject_name }}</div>
+        {% else %}
+        <div class="slot-empty">暂空 · 正在等图</div>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="hint">先保存展位数量。</p>
+      {% endfor %}
+    </div>
+  </section>
+</main>
+
+<script>
+window.WALL_ADMIN_STATE = {
+  stateUrl: {{ url_for('wall_state_api', manage_key=photo.manage_key)|tojson }},
+  configUrl: {{ url_for('wall_save_config', manage_key=photo.manage_key)|tojson }},
+  coversUrl: {{ url_for('wall_save_cover', manage_key=photo.manage_key)|tojson }},
+  removeUrlTemplate: {{ (url_for('wall_save_cover', manage_key=photo.manage_key) ~ '/')|tojson }},
+  minBooths: {{ min_booths }},
+  maxBooths: {{ max_booths }},
+  boothCount: {{ config.booth_count if config else 0 }},
+  initial: {{ wall|tojson }}
+};
+</script>
+<script src="{{ url_for('static', filename='wall_admin.js') }}"></script>
+</body>
+</html>

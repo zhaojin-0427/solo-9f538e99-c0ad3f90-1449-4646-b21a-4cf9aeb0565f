@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>活动封面展墙 · {{ photo.orig_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="wall-body">
+<main class="wall-stage">
+  <header class="wall-head">
+    <h1>活动封面展墙</h1>
+    <p class="sub" id="wall-generation" data-generation="{{ initial.generation }}">
+      排法代次 {{ initial.generation }} · 候选 {{ initial.candidate_count }} 张
+    </p>
+  </header>
+
+  <div id="wall-grid" class="wall-grid wall-grid-live"
+       data-state-url="{{ state_url }}" data-poll-ms="{{ poll_ms }}">
+    {% for booth in initial.booths %}
+    <section class="wall-slot live-slot" data-booth="{{ booth.booth }}">
+      <div class="slot-label">展位 {{ booth.booth }}</div>
+      <div class="slot-canvas">
+        {# wall.js reconciles the embedded state on load and owns every image
+           request, so no <img> is emitted server-side: that keeps image
+           loading serialised (at most one buffered new image). #}
+        <div class="slot-empty">暂空 · 正在等图</div>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+</main>
+
+<script>
+window.WALL_DISPLAY = {
+  stateUrl: {{ state_url|tojson }},
+  pollMs: {{ poll_ms }},
+  initial: {{ initial|tojson }}
+};
+</script>
+<script src="{{ url_for('static', filename='wall.js') }}"></script>
+</body>
+</html>

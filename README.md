@@ -35,7 +35,28 @@ DATA_DIR=./data flask --app app run --port 8000
 | `POST /preview/<preview_key>/publish` | 按**当前**授权复查后生成固定链接 |
 | `GET /s/<link_key>` | 读者入口：直接返回裁好的 PNG |
 | `GET /s/<link_key>/view` | 读者网页版（带下载按钮） |
+| `GET /photo/<manage_key>/wall` | 展墙编排页：设 2～6 个展位、为封面勾选可去展位 |
+| `POST /api/photo/<manage_key>/wall/config` | 保存固定展位数量（2～6） |
+| `POST /api/photo/<manage_key>/wall/covers` | 新增/更新一张已发布封面的展位授权 |
+| `POST /api/photo/<manage_key>/wall/covers/<id>/remove` | 把封面从展墙候选名单撤下 |
+| `GET /api/photo/<manage_key>/wall/state` | 当前排法（轮询接口，`no-store`） |
+| `GET /wall/<manage_key>` | 现场展墙视图（公开页，自动轮询换位） |
 | `GET /healthz` | 健康检查 |
+
+## 活动封面展墙
+
+每张合照可编排一面展墙：编辑在编排页设置 2～6 个**固定展位**，给每位主角固定选用该合照的一张**已发布封面**，再勾选它可以去的展位。
+
+排法与一致性规则：
+
+- **同一时点最大安排、同一主角至多一次**：服务端把“候选封面 ↔ 展位”看成二分图，先按主角（人物框）合并同一主角的多张封面，再用确定性 Kuhn 增广求最大匹配（`wall_planner.py`），得到在当前候选与授权下能填满的最多展位。
+- **条件没变就沿用排法**：上次的 `展位 → 封面` 安排会持久化（`wall_arrangements`），并作为下次匹配的种子；只有增广路径需要时才移动一个已固定的封面，输入不变时输出逐位相同。
+- **候选/授权改动自动换位**：展墙页每 2 秒轮询 `/wall/state`。每次编排变更推进 `wall_revision`，每次排法变化推进代次；代次单调递增，迟到的轮询不会把界面回滚。
+- **停供即撤下**：封面是否是候选，在每次状态请求时按**当前授权**重新校验（沿用 `/s/` 的同一套规则）；图一旦停供、或已不在该展位的候选名单里，下一轮询就从展墙撤下。
+- **无需换图的展位持续显示，换图的暂空并标注“正在等图”**：客户端 (`static/wall.js`) 只对真正需要新图的展位发起加载。
+- **已载入封面直接复用，同时最多暂存一张未上墙的新图**：图片请求串行化（全局单个 in-flight 槽）；封面换展位时同一个 `<img>` 节点被重新挂载，不重新请求；迟到且已不在计划里的图最多作为唯一预加载保留，否则丢弃。
+- **迟到的旧图不能补回已撤下的封面**：每张图加载完成时都对照当前计划与代次校验，已撤下封面的迟到响应不会被挂载。
+- 一次换位在单个同步 reconcile 内完成，中间状态不上屏，因此换位过程中也不会重复展示同一主角。
 
 ## 裁框算法
 
@@ -55,13 +76,31 @@ DATA_DIR=./data flask --app app run --port 8000
 ## 测试
 
 ```bash
-python3 -m pytest -q                 # 34 项：几何 / 流程 / 撤回 / 重启 / 像素级校验
-bash tests/run_browser.sh            # 真实 Chromium 走一遍完整流程（需要 playwright）
+python3 -m pytest -q                 # 56 项：几何 / 流程 / 撤回 / 重启 / 像素 / 展墙排法
+bash tests/run_browser.sh            # 真实 Chromium 走一遍原有完整流程
+bash tests/run_wall_browser.sh       # 展墙全流程，含“慢图未到时撤权”竞态
 ```
 
-浏览器检查需要一个 Chromium。`tests/run_browser.sh` 会自己起 gunicorn（两个 worker，验证跨进程会话），浏览器依赖可用 `npx playwright install chromium` 安装；本机缺少系统库时可把它们解到 `/tmp/browserlibs` 并用 `LD_LIBRARY_PATH` 指过去，脚本会自动识别该目录。
+浏览器检查需要一个 Chromium。两个脚本都会自己起 gunicorn（两个 worker，验证跨进程状态），浏览器依赖可用 `npx playwright install chromium` 安装；本机缺少系统库时可把它们解到 `/tmp/browserlibs` 并用 `LD_LIBRARY_PATH` 指过去，脚本会自动识别该目录。
 
-`tests/browser_check.mjs` 会依次验证：上传、拖框取整像素、保存、找框（断言确切的裁框尺寸与位置 `1260×1575 @ (0, 25)`）、发布、读者取 PNG、像素比对、撤回后 410、重新授权后 200、20 人上限、放不下时的提示。截图输出在 `tests/artifacts/`（已在 gitignore 内）。
+`tests/browser_check.mjs` 会依次验证：上传、拖框取整像素、保存、找框（断言确切的裁框尺寸与位置 `1260×1575 @ (0, 25)`）、发布、读者取 PNG、像素比对、撤回后 410、重新授权后 200、20 人上限、放不下时的提示。
+
+`tests/wall_browser_check.mjs` 用 Playwright 路由把封面图片请求挂起，专门验证现场展墙：
+
+1. 慢图未到时展位显示“暂空 · 正在等图”，且任意时刻至多一张未上墙的新图在缓冲；
+2. 在图片仍挂起时撤回主角授权，再放行迟到的旧图——旧图**不会**把已撤下的封面补回来；
+3. 仍授权的封面最终正常上墙，恢复授权后展墙自动补回；
+4. 封面换展位时复用同一个已载入 `<img>` 节点（`performance` 资源计数不增加），换位中无重复主角；
+5. 编排页撤下封面后，候选名单与排法同步更新。
+
+截图输出在 `tests/artifacts/`（已在 gitignore 内）。
+
+### 待补项
+
+- 展墙轮询固定为 2 秒，没有用 SSE/WebSocket 做服务端推送；现场网络受限时可再升级。
+- 展墙公开页与管理入口一样仅靠不可猜的 `manage_key` 保护，没有独立的现场只读密钥或账号体系。
+- 图片加载失败（非 410 的网络错误）当前保留“正在等图”并等下一轮询，没有指数退避或手动重试按钮。
+- 展墙配置按合照维度存储；跨多张合照的统一活动大屏尚未建模。
 
 ## 已知限制
 
